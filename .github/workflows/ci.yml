@@ -1,5 +1,4 @@
-
-name: Task App CI
+name: Task App CI-CD
 
 on:
   push:
@@ -14,6 +13,8 @@ permissions:
   contents: read
 
 jobs:
+
+  # Job 1: Run application tests with PostgreSQL
   test:
     name: Node.js Tests
     runs-on: ubuntu-latest
@@ -84,3 +85,75 @@ jobs:
 
       - name: Run automated tests
         run: npm test
+
+
+  # Job 2: Build, scan and push Docker image to AWS ECR
+  build-and-push:
+    name: Build, Scan and Push to Amazon ECR
+    runs-on: ubuntu-latest
+
+    needs: test
+
+    # Do not push images from pull requests or non-main branches.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      AWS_REGION: ap-south-1
+      ECR_REPOSITORY: cloud-native-task-app
+      IMAGE_TAG: ${{ github.sha }}
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      # Authenticate GitHub Actions with AWS using OIDC.
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::139316821510:role/GitHubActions-ECR-Role
+          aws-region: ap-south-1
+          role-session-name: GitHubActionsECRSession
+
+      # Authenticate Docker with Amazon ECR.
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # Build the application Docker image.
+      - name: Build Docker image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker build --pull \
+            --tag "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" \
+            .
+
+      # Scan the image before pushing it to ECR.
+      - name: Scan Docker image with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ steps.login-ecr.outputs.registry }}/cloud-native-task-app:${{ github.sha }}
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      # Push the scanned image to Amazon ECR.
+      - name: Push Docker image to Amazon ECR
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+
+      # Verify that the image exists in ECR.
+      - name: Verify image in Amazon ECR
+        run: |
+          aws ecr describe-images \
+            --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="$IMAGE_TAG" \
+            --region "$AWS_REGION"
