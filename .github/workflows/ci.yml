@@ -110,14 +110,15 @@ jobs:
       - name: Checkout source code
         uses: actions/checkout@v4
 
-      # Authenticate GitHub Actions with AWS using OIDC.
       - name: Verify GitHub Actions identity
+        shell: bash
         run: |
           echo "Repository: $GITHUB_REPOSITORY"
           echo "Branch reference: $GITHUB_REF"
           echo "Event: $GITHUB_EVENT_NAME"
           echo "Workflow: $GITHUB_WORKFLOW"
-            - name: Inspect GitHub OIDC token claims
+
+      - name: Inspect GitHub OIDC token claims
         shell: bash
         run: |
           OIDC_TOKEN=$(curl -sS \
@@ -156,6 +157,7 @@ jobs:
           '
 
           unset OIDC_TOKEN
+
       - name: Configure AWS credentials using OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
